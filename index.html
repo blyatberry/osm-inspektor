@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
+<title>OSM Objekt-Inspektor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --panel-2:#f2f4f7; --text:#141a20; --muted:#5d6b7a;
+  --line:#dfe4ea; --accent:#1f6feb; --accent-soft:#e7f0ff; --warn:#b3541e; --ok:#1a7f45;
+  --shadow:0 6px 24px rgba(16,24,40,.14);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel-2:#1d232c; --text:#e6edf3; --muted:#9aa7b4;
+    --line:#2a323d; --accent:#4c8dff; --accent-soft:#16233a; --warn:#e0a458; --ok:#4ecb8d;
+    --shadow:0 6px 24px rgba(0,0,0,.5);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{
+  font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color:var(--text); background:var(--bg); -webkit-text-size-adjust:100%;
+}
+#map{position:absolute; inset:0; z-index:1; cursor:crosshair}
+.leaflet-container{background:var(--panel-2)}
+
+/* ---------- Topbar ---------- */
+#topbar{
+  position:absolute; z-index:1000; top:0; left:0; right:0;
+  display:flex; gap:8px; padding:10px; padding-top:max(10px,env(safe-area-inset-top));
+  pointer-events:none;
+}
+#topbar > *{pointer-events:auto}
+.searchwrap{position:relative; flex:1 1 auto; max-width:420px}
+#search{
+  width:100%; height:42px; padding:0 36px 0 14px; border-radius:12px;
+  border:1px solid var(--line); background:var(--panel); color:var(--text);
+  box-shadow:var(--shadow); font-size:15px; outline:none;
+}
+#search:focus{border-color:var(--accent)}
+#searchspin{position:absolute; right:12px; top:13px; display:none; color:var(--muted); font-size:13px}
+#suggest{
+  position:absolute; top:48px; left:0; right:0; background:var(--panel);
+  border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow);
+  max-height:50vh; overflow:auto; display:none;
+}
+#suggest div{padding:9px 12px; border-bottom:1px solid var(--line); cursor:pointer; font-size:14px}
+#suggest div:last-child{border-bottom:0}
+#suggest div:hover{background:var(--panel-2)}
+.btn{
+  height:42px; min-width:42px; padding:0 12px; border-radius:12px; cursor:pointer;
+  border:1px solid var(--line); background:var(--panel); color:var(--text);
+  box-shadow:var(--shadow); font-size:15px; display:inline-flex; align-items:center; gap:6px;
+}
+.btn:hover{background:var(--panel-2)}
+.btn.active{background:var(--accent-soft); border-color:var(--accent); color:var(--accent)}
+
+/* ---------- Bottom controls ---------- */
+#bottombar{
+  position:absolute; z-index:1000; left:10px; bottom:max(12px,env(safe-area-inset-bottom));
+  display:flex; gap:8px; align-items:center; flex-wrap:wrap;
+}
+#radius{
+  height:42px; border-radius:12px; border:1px solid var(--line); background:var(--panel);
+  color:var(--text); box-shadow:var(--shadow); padding:0 10px; font-size:14px;
+}
+#hint{
+  background:var(--panel); border:1px solid var(--line); border-radius:12px;
+  box-shadow:var(--shadow); padding:8px 12px; font-size:13px; color:var(--muted);
+}
+
+/* ---------- Crosshair ---------- */
+#cross{
+  position:absolute; z-index:900; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:34px; height:34px; pointer-events:none; display:none;
+}
+#cross:before,#cross:after{content:""; position:absolute; background:var(--accent)}
+#cross:before{left:16px; top:0; width:2px; height:34px}
+#cross:after{top:16px; left:0; height:2px; width:34px}
+body.center-mode #cross{display:block}
+
+/* ---------- Panel ---------- */
+#panel{
+  position:absolute; z-index:1000; background:var(--panel); border:1px solid var(--line);
+  box-shadow:var(--shadow); display:flex; flex-direction:column; overflow:hidden;
+  transition:transform .18s ease;
+}
+@media (min-width:861px){
+  #panel{ top:64px; right:10px; width:400px; max-height:calc(100% - 84px); border-radius:16px; }
+  #panel.hidden{transform:translateX(calc(100% + 20px))}
+}
+@media (max-width:860px){
+  #panel{ left:0; right:0; bottom:0; max-height:62%; border-radius:16px 16px 0 0; border-bottom:0; }
+  #panel.hidden{transform:translateY(100%)}
+  #bottombar{bottom:auto; top:62px}
+}
+#phead{
+  display:flex; align-items:center; gap:8px; padding:12px 12px 10px;
+  border-bottom:1px solid var(--line); background:var(--panel);
+}
+#ptitle{font-weight:650; font-size:15px}
+#psub{font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums}
+#pclose{margin-left:auto; border:0; background:transparent; color:var(--muted); font-size:22px; cursor:pointer; line-height:1; padding:2px 6px}
+#results{overflow:auto; padding:10px; -webkit-overflow-scrolling:touch}
+
+.card{
+  border:1px solid var(--line); border-radius:12px; margin-bottom:10px;
+  background:var(--panel-2); overflow:hidden;
+}
+.card.sel{border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft)}
+.chead{display:flex; gap:10px; padding:10px 12px; cursor:pointer; align-items:flex-start}
+.cicon{font-size:20px; line-height:1.1; flex:0 0 auto; width:24px; text-align:center}
+.cmain{min-width:0; flex:1}
+.cname{font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ctype{font-size:12.5px; color:var(--muted); margin-top:1px}
+.cdist{font-size:11.5px; color:var(--muted); white-space:nowrap; margin-left:auto; padding-top:2px; font-variant-numeric:tabular-nums}
+.badge{
+  display:inline-block; font-size:10.5px; padding:1px 6px; border-radius:999px;
+  background:var(--accent-soft); color:var(--accent); margin-left:6px; vertical-align:1px;
+}
+.cbody{padding:0 12px 12px; display:none}
+.card.open .cbody{display:block}
+
+.facts{display:grid; grid-template-columns:auto 1fr; gap:4px 10px; margin:2px 0 10px; font-size:13.5px}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0; word-break:break-word}
+.big{font-size:15px; font-weight:600}
+
+table.tags{width:100%; border-collapse:collapse; font-size:12.5px; table-layout:fixed}
+table.tags td{border-top:1px solid var(--line); padding:4px 4px; vertical-align:top; word-break:break-word}
+table.tags td:first-child{width:42%; color:var(--muted)}
+table.tags code{font:inherit; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px}
+a{color:var(--accent); text-decoration:none}
+a:hover{text-decoration:underline}
+.links{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+.links a{font-size:12.5px; border:1px solid var(--line); background:var(--panel); padding:4px 9px; border-radius:8px}
+.toggle{font-size:12.5px; color:var(--accent); cursor:pointer; user-select:none; display:inline-block; margin-top:8px}
+.empty{padding:24px 12px; text-align:center; color:var(--muted); font-size:14px}
+.err{padding:12px; border-radius:10px; background:var(--accent-soft); color:var(--warn); font-size:13px}
+.spinner{
+  width:18px;height:18px;border:2px solid var(--line);border-top-color:var(--accent);
+  border-radius:50%;animation:spin .8s linear infinite; display:inline-block; vertical-align:-3px
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="cross"></div>
+
+<div id="topbar">
+  <div class="searchwrap">
+    <input id="search" type="search" placeholder="Ort, Adresse suchen …" autocomplete="off">
+    <span id="searchspin" class="spinner"></span>
+    <div id="suggest"></div>
+  </div>
+  <button class="btn" id="locate" title="Eigener Standort">📍</button>
+  <button class="btn" id="centermode" title="Fadenkreuz-Modus (Mitte abfragen)">🎯</button>
+</div>
+
+<div id="bottombar">
+  <select id="radius" title="Suchradius">
+    <option value="6">Radius 6 m</option>
+    <option value="15" selected>Radius 15 m</option>
+    <option value="30">Radius 30 m</option>
+    <option value="60">Radius 60 m</option>
+    <option value="120">Radius 120 m</option>
+  </select>
+  <button class="btn" id="querycenter" style="display:none">Mitte abfragen</button>
+  <div id="hint">Tippe auf die Karte</div>
+</div>
+
+<div id="panel" class="hidden">
+  <div id="phead">
+    <div>
+      <div id="ptitle">Ergebnisse</div>
+      <div id="psub"></div>
+    </div>
+    <button id="pclose" title="Schließen">×</button>
+  </div>
+  <div id="results"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="labels.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
